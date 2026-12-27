@@ -1,0 +1,59 @@
+name: build-casa-release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install voluptuous
+      - name: Offline unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Build flat climate_template.zip (HACS zip_release layout)
+        run: python - <<'PY'
+import json, zipfile
+from pathlib import Path
+src = Path("custom_components/climate_template")
+out = Path("climate_template.zip")
+manifest = json.loads((src / "manifest.json").read_text())
+assert manifest["domain"] == "climate_template"
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for p in sorted(src.rglob("*")):
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc":
+            z.write(p, p.relative_to(src).as_posix())
+with zipfile.ZipFile(out) as z:
+    assert z.testzip() is None
+    assert "manifest.json" in z.namelist()
+    assert json.loads(z.read("manifest.json"))["version"] == manifest["version"]
+print("zip OK", manifest["version"])
+PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: climate_template.zip
+          path: climate_template.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: climate_template.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: climate_template.zip
+          generate_release_notes: true
